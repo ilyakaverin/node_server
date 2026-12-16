@@ -45,7 +45,8 @@ openssl x509 -in certs/russian_trusted_root_ca.pem -noout -fingerprint -sha256
 
 1. Скачайте актуальные сертификаты в формате PEM с <https://www.gosuslugi.ru/crt>
    и положите их в этот каталог (один сертификат на файл).
-2. Добавьте отпечаток каждого файла в `PINNED` в `test/certs.test.js` — тест не
-   пропустит несверенный файл.
+2. После независимой сверки добавьте SHA-256 каждого сертификата в `PINNED`
+   в `test/certs.test.js` и в `TestRepositoryCAs` в
+   `internal/scraperhttp/client_test.go`. Выполните `npm test` и `go test ./...`.
 3. Просроченные промежуточные сертификаты можно удалить. Тест упадёт, если
    просрочены корневой сертификат или все промежуточные.
