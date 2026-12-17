@@ -214,3 +214,105 @@ also passed all three Node jobs after publication.
 Phase 3 DoD met locally. No Node source or test edits, no database or
 resource changes, no delivery policy changes, deployment or merge.
 Stop here pending approval for Phase 4 (storage).
+
+## Phase 4 — JSON storage — 2026-12-17
+
+Owner approved Phase 4. GitHub and the clean checkout agreed on
+`migration/go` at `a8a650ccee758141e09d1ea85974849979759df4`. The previous
+Node workflow (50013524088) passed on 20.x, 22.x and 24.x. Master remained
+at `4ac94ad`. Re-read AGENTS.md, the plan and review, utils/db.js,
+commands/process-resource.js, both relevant Node test files and the state
+and path contracts in database.json, README.md and DEPLOY.md.
+
+### Decisions before implementation
+
+- Keep the exact parsedFiles object and per-resource arrays. As in Node,
+  ignore obsolete metadata such as users and omit it on the next save.
+  Compare exact strings against the last saved snapshot. Distinguish an
+  unseen resource from an existing empty array. A removal or reorder alone
+  never triggers an update. Comparison never commits a new snapshot. The
+  caller controls when to save, including silent first runs and the existing
+  partial-delivery policy. Do not hold a mutex through SMTP.
+- Use one shared store per run. Serialize reads (including corruption
+  recovery) and each entire read-modify-write with a mutex. Reread on save
+  to retain other sections committed since comparison. Acquire a nonblocking
+  Linux flock on a stable sibling `.lock` file from Open through Close.
+  Locking database.json itself would lose exclusion when replacing the file.
+  Keep the empty lock file on disk. The kernel releases the lock on close or
+  process exit. This is advisory and cannot exclude Node or other writers
+  that ignore it. Stop Node before switching. The CLI remains Phase 6.
+- Work in an existing local directory. Do not follow symlinks for state or
+  the lock. Create private files with mode 0600. Write and sync a unique
+  temporary file, close it, rename in the same directory and sync the parent.
+  A directory sync failure after rename means the replacement is visible
+  but its durability is uncertain. Return the error.
+- Limit JSON to 32 MiB. Excess size or I/O failure must stop the operation
+  without resetting history. For malformed JSON or an invalid parsedFiles
+  shape, save the original bytes with a unique UTC-stamped name and sync the
+  backup before removing the damaged state. This preserves a private backup
+  even when an old file was group-readable. If backup creation fails, keep
+  the original and report the error. Unlike Node, validate UTF-8 and the
+  individual arrays as well as the outer object.
+
+### Implementation and findings
+
+- Added `internal/storage` with Open, Compare, Save and Close. Compare returns
+  FirstRun for a nonempty snapshot without history, Unchanged for no new
+  links (including empty input) and NewFiles for additions to an existing
+  section. Empty saved arrays remain arrays. Save replaces the selected
+  section, keeps other IDs and stores strings in input order. The store
+  makes no SMTP decisions. No additional Go modules.
+- Added Go tests based on test/db.test.js and the state transitions in
+  test/process-resource.test.js. Covered 32 workers comparing before any
+  save, two independent opens, another process after atomic replacements,
+  lock release, old readers retaining the previous inode, private modes,
+  corrupt file backups, permissions, nonregular files, size bounds, cleanup
+  and failed renames. Tests ran unprivileged, including permission errors.
+- During review, two additional tests failed. Linux accepted a FIFO as a
+  lock, and changing the working directory after opening a relative path
+  could send writes to a different directory. Now both final path components
+  must be regular files and Open resolves the absolute path once. Both
+  regression cases passed after the fix. Documented the operating contract
+  in README.md and ignored default lock, temporary and backup names in Git.
+- Used two extra scratch-only test overlays for migration and fault checks.
+  The first used `git show HEAD:database.json` and a private copy in a test
+  directory. Go read both existing sections and saved an additional URL
+  containing Cyrillic, an escaped slash and query parameters. After closing
+  Go, Node v24.24.0 ran the unmodified utils/db.js via
+  `node --input-type=module -e` against that copy. Node recognized the Go
+  entry and added a separate section. Go reopened the copy and found both
+  original histories and both additions intact. The repository database
+  retained blob `d2c62c3628fe95c70d5471c9ac5733eec8e68c8f`.
+- The second overlay limited file output to 16 bytes using RLIMIT_FSIZE
+  inside a dedicated test process for one Save. Verified EFBIG, unchanged
+  previous bytes, no leaked temporary file and a successful retry after
+  restoring the limit. These one-off experiments are outside the regular Go
+  suite. No physical power loss, storage device failure or production
+  filesystem behavior was simulated.
+
+### Verification performed
+
+Linux amd64 with Go 1.27.5 unless specified. All state writes were confined
+to temporary test directories. No external application requests or mail.
+
+| Command | Observed result |
+| --- | --- |
+| `go build ./internal/storage`, `go test -count=1 -v ./internal/storage`, `go test -count=1 -cover -v ./internal/storage`, `go test -count=1 -race ./internal/storage` | Passed during development. |
+| `go test -run 'TestUnsafeLockPaths\|TestRelativePathStaysWithLock' -count=1 ./internal/storage` | Both failed initially and passed after the fixes above. |
+| `go test -overlay=../phase4-overlay.json -run '^TestPhase4NodeRoundTrip$' -count=1 -v ./internal/storage` | Go to Node to Go passed before and after the lock fixes. |
+| `go test -overlay=../phase4-fault.json -run '^TestPhase4ShortWrite$' -count=1 -v ./internal/storage` | Partial write and recovery passed. |
+| `gofmt -w internal/storage`, `gofmt -l internal` | Formatted storage. Nothing left unformatted. |
+| `go mod tidy -diff`, `go mod verify` | No changes. All modules verified. |
+| `go test ./...`, `go vet ./...`, `go test -race ./...` | All four packages passed. |
+| `go test -shuffle=on -count=10 ./internal/storage`, `go test -race -shuffle=on -count=3 ./internal/storage` | All repetitions passed. |
+| `go test -count=1 -cover ./...` | Storage statement coverage 90.5%. |
+| `go test -count=1 -coverpkg=./... -coverprofile=../phase4.cover ./...`, `go tool cover -func=../phase4.cover` | 95.6% overall. |
+| `../compat/go/bin/go test ./...` | Passed with Go 1.26.12. |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...`, `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./...` | Both package builds passed. |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o ../phase4-storage-arm64.test ./internal/storage`, `file ../phase4-storage-arm64.test` | Statically linked aarch64 test binary. No arm64 execution. |
+| `npm test` | All 85 Node tests passed without skips. |
+| `git diff --exit-code HEAD -- database.json`, `git diff --exit-code -- go.mod go.sum database.json` | No changes to the tracked state or modules. |
+
+Phase 4 DoD met locally. Node and Go must never operate on the same live
+state concurrently. No deployment, merge, VPS access, changes to Node or
+work on mail delivery. Stop pending owner approval for Phase 5.
