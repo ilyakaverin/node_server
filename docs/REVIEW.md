@@ -316,3 +316,46 @@ to temporary test directories. No external application requests or mail.
 Phase 4 DoD met locally. Node and Go must never operate on the same live
 state concurrently. No deployment, merge, VPS access, changes to Node or
 work on mail delivery. Stop pending owner approval for Phase 5.
+
+## Scope review after Phase 4 — 2026-12-17
+
+Reviewed `4ac94ad..82eb3db` at the owner's request. Keep the Node feature
+set and leave the existing extra implementation in place. No Phase 5 work.
+Of 2,905 added lines, 1,000 are Go implementation and 1,392 are Go tests.
+Configuration and TLS account for 448 implementation lines, parsing for 252
+and storage for 300. No extra delivery channel or user-facing workflow.
+The Go mailer and run loop do not exist yet. Earlier references to preserved
+partial delivery describe the Node contract, not verified Go delivery.
+
+### Reproduced differences, left unchanged
+
+- A single malformed address in MAIL_TO stops config.Load. With a stub sender,
+  Node attempted all three recipients, two succeeded and it saved once.
+  Go also rejects a bad SMTP_PORT with empty MAIL_TO. Node can run without
+  sending and defaults a nonnumeric port to 587.
+- With selectors.files missing in the second resource, Node processed the
+  first one. Go rejected the whole configuration. Both checks above can
+  prevent unrelated notifications.
+- With one valid history and an unrelated null entry in parsedFiles, Node
+  detected a new link for the valid ID. Go backed up the entire file and
+  returned FirstRun for that ID. A silent baseline could miss the update.
+- A local page with three hrefs produced three links in Node and two in Go.
+  Go skipped `100%.pdf` and retained an encoded `%2e%2e` path segment that
+  Node resolved. Exact-string comparison can miss or repeat a notification.
+- Additional operational differences include the run lock, stricter dotenv
+  and CA parsing, regular-file requirements, size limits and redirect policy.
+  The lock does not coordinate with Node. No live-site impact measured.
+
+### Checks
+
+- `git diff --check 4ac94ad..HEAD`, `gofmt -l internal`, `go mod verify`,
+  `go test -count=1 ./...`, `go vet ./...` and `go test -count=1 -race ./...`
+  passed on Go 1.27.5 linux/amd64. `../compat/go/bin/go test -count=1 ./...`
+  passed on Go 1.26.12. `npm test` passed 85/85 on Node 24.24.0.
+- `go test -overlay=../phase4-overlay.json -run '^TestPhase4NodeRoundTrip$' -count=1 -v ./internal/storage`
+  passed again on a temporary copy of the valid legacy database.
+- Ran `go test -count=1 -overlay=<temporary-overlay.json> -run '^TestAuditCompare$' -v ./internal/config`
+  with disposable data, a loopback server and the original JS functions.
+  Vet initially rejected a literal percent sign in the scratch harness's
+  fmt.Fprint call. Reran using io.WriteString and observed the differences
+  above. No real email, live database access, deployment or runtime edits.
