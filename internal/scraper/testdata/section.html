@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <base href="https://ignored.example/">
+</head>
+<body>
+  <div class="raisin-funds">
+    <div id="op-inform">
+      <p> Инфор<b>мация</b> &nbsp; о
+          проведении </p>
+      <p>операции &amp; сроках</p>
+    </div>
+  </div>
+  <p>Чужая дата</p>
+  <div class="info-archive-table-block__title">Дата операции</div>
+  <!-- CSS adjacent sibling skips comments -->
+  <p> 03.07.2026 </p>
+  <a class="colleges__link" href="/storage/operation-day-files/20260703_1.docx">docx</a>
+  <a class="colleges__link" href="https://ROSKAZNA.GOV.RU:443/storage/operation-day-files/20260703_1.xml">xml</a>
+  <a class="colleges__link" href="files/relative.docx">относительная</a>
+  <a class="colleges__link" href="./files/../files/relative.docx">дубль</a>
+  <a class="colleges__link" href="/storage/operation-day-files/20260703_1.docx">дубль</a>
+  <a class="colleges__link" href="https://roskazna.gov.ru/storage/operation-day-files/20260703_1.xml">дубль</a>
+  <a class="colleges__link" href="//пример.рф/отчёт 1.pdf?b=отчёт 1&amp;a=x+y#часть 1">отчёт</a>
+  <a class="colleges__link" href="http://[">битая</a>
+  <a class="colleges__link">без href</a>
+  <a class="colleges__link" href="">пустая</a>
+  <a class="colleges__link" href="mailto:info@example.org">почта</a>
+  <a class="colleges__link" href="javascript:alert(1)">скрипт</a>
+  <a class="colleges__link" href="ftp://example.org/a.docx">ftp</a>
+  <a class="other-link" href="/not-a-file.docx">чужая ссылка</a>
+</body>
+</html>

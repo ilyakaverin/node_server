@@ -116,3 +116,101 @@ Phase 2 DoD met locally. Tests used local fixtures only. No SMTP protocol
 implementation or live mail, no production access, database operations on
 live state, deployments, benchmarks, merge or master changes. No Go executable
 yet. Stop here pending owner approval for Phase 3 (HTML parser).
+
+## Phase 3 — HTML scraper — 2026-12-17
+
+The owner approved Phase 3 after Phase 2. GitHub and the clean local
+`migration/go` checkout agreed on `a56c1301c75b6dc549b76e76900e7ad3ac49eae1`.
+`master` remained at `4ac94ad`. Re-read AGENTS.md, the plan and review, the
+Node scraper and tests, the resource selectors, representative stored URL
+strings and the Phase 2 config and HTTP client.
+
+### Decisions before implementation
+
+- Use `net/http` and the existing private client. Keep the Node User-Agent,
+  the 15-second total HTTP deadline and the originally configured page as
+  the base for links, even after redirects or with an HTML base element.
+- Limit the final response to 4 MiB after transparent gzip decompression and
+  allow up to five HTTP(S) redirects. The installed Node reference leaves
+  Axios maxContentLength unlimited and follow-redirects allows 21 hops.
+  Disallow redirects containing credentials and HTTPS downgrades. Reject
+  HTTP 206 as well as non-2xx statuses. A partial list of files could corrupt
+  a future snapshot. Do not request other compression formats. Treat HTML
+  as UTF-8, as the existing scraper does.
+- Propagate errors and cancellation with an empty result instead of Node's
+  logged null. Reject invalid CSS before requesting a page. Summarize bad
+  or non-HTTP(S) hrefs without logging their contents. Require a title and
+  at least one valid link. The date selector and matching date are optional.
+- Use `net/url` with explicit normalization for existing history keys,
+  including lowercase hosts, IDNs, default ports and escaped query text.
+  Skip malformed URLs and credentials in file links. This does not attempt
+  full WHATWG parity for unconventional input such as malformed percent
+  escapes or nonstandard IP literals.
+- Reviewed goquery v1.14.0, Cascadia v1.3.5 and x/net v0.65.0. The standard
+  library lacks an HTML5 tree builder and CSS matcher. Use goquery's two
+  underlying pure-Go modules directly. Cascadia ParseGroup reports CSS errors
+  and supports the descendant and adjacent-sibling combinators in the JSON.
+  x/net/html supplies tree parsing and traversal. x/net/idna uses x/text
+  v0.45.0 to serialize internationalized hosts compatibly with Node. No
+  goquery wrapper or separate WHATWG parser. Reproduce the BSD notices with
+  binary distributions in Phase 8.
+
+### Implementation and findings
+
+- Added `internal/scraper.Scrape`, URL normalization, a synthetic HTML fixture
+  and Go tests. Added redirect policy to `internal/scraperhttp.NewClient`.
+  The HTTP response streams through a limited reader into the HTML parser.
+  An extra byte distinguishes an exact fit from an oversized page. Refuse
+  unsupported Content-Encoding and early EOF. Traverse the DOM in document
+  order and keep first occurrences. Preserve text within inline elements,
+  separate matched elements and collapse ECMAScript whitespace.
+- Added usage and limits to README.md. Pinned dependencies in go.mod/go.sum.
+  `go list -m all` listed nine external modules in the build list. The actual
+  `go list -deps -f '{{if .Module}}{{.Module.Path}} {{.Module.Version}}{{end}}' ./internal/scraper | sort -u`
+  output contained only three external modules, the two direct modules
+  and x/text. This is a package-level check, not a final binary benchmark.
+- Compared the new fixture with the unmodified Node implementation. Ran
+  `NO_PROXY='*' no_proxy='*' node --input-type=module -` with an inline
+  loopback HTTP server redirecting /deposits/page to /other/landing, serving
+  `internal/scraper/testdata/section.html` and calling `scrapeWebsite` with
+  both checked-in selector sets. Both produced the same title, date and
+  four ordered URLs as TestRepositorySelectors after accounting for the
+  ephemeral port. Node emitted four individual warnings per resource. Go
+  emitted one warning with count 4, without printing untrusted hrefs.
+- Additional `node --input-type=module -` URL probes and regression tests
+  found two issues after the first green suite. Go could change parentheses
+  or decode an escaped slash in paths containing spaces or Cyrillic text.
+  Escape raw components before resolving references to retain those keys.
+  A malformed redirect containing dummy credentials could appear in the
+  underlying HTTP client's error. Suppress that diagnostic and the outer
+  URL while preserving transport, TLS and cancellation errors. The malformed
+  Location check depends on the Go error prefix and has a regression test
+  on both supported Go versions.
+- Remaining limits include the chosen response and redirect caps, UTF-8
+  input, and differences from browser URL parsing on unusual inputs.
+  Both existing CSS configurations passed against synthetic HTML. No live
+  pages were fetched and full production equivalence is still unverified.
+
+### Verification performed
+
+Linux amd64 with Go 1.27.5 unless specified. No VPS, live Treasury or SMTP
+requests. For the previous Phase 2 commit, GitHub Actions run 49921332688
+also passed all three Node jobs after publication.
+
+| Command | Observed result |
+| --- | --- |
+| `go test -count=1 ./internal/scraper`, `go test -v -count=1 -cover ./internal/scraper` | Initial tests passed, including local HTTP/TLS, missing and malformed HTML, invalid selectors, cancellation, deadline, rejection of bad redirects, gzip size limit and interrupted response. |
+| `go test -run 'TestRedirects\|TestHistoryKeys' ./internal/scraper` | First run with additional regression cases failed for malformed Location and three URL differences. Same command passed after fixes. |
+| `gofmt -w internal/scraper internal/scraperhttp/client.go` and `gofmt -l internal` | Formatted changed Go files, no outstanding files. |
+| `go mod tidy`, `go mod tidy -diff`, `go mod verify` | No pending module changes. All modules verified. |
+| `go build ./...`, `go test ./...`, `go vet ./...`, `go test -race ./...` | Passed. Re-ran tests, vet and race after fixes. |
+| `go test -count=1 -cover ./...` | config 99.3%, scraper 98.4%, scraperhttp 82.0% with per-package coverage. |
+| `go test -count=1 -coverpkg=./... -coverprofile=../phase3.cover ./...` and `go tool cover -func=../phase3.cover` | 97.9% overall, including redirect policy at 100% via scraper integration tests. |
+| `go test -shuffle=on -count=5 ./...` | All five repetitions passed. |
+| `../compat/go/bin/go test ./...` | All packages passed with Go 1.26.12. |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...` and `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./...` | Both package builds passed. No arm64 execution or Go CLI yet. |
+| `npm test` | Node v24.24.0, 85 passed, 0 failed, 0 skipped. |
+
+Phase 3 DoD met locally. No Node source or test edits, no database or
+resource changes, no delivery policy changes, deployment or merge.
+Stop here pending approval for Phase 4 (storage).

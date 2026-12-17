@@ -33,7 +33,26 @@ func NewClient(certsDir string) (*http.Client, error) {
 	}
 	transport := base.Clone()
 	transport.TLSClientConfig = &tls.Config{RootCAs: roots}
-	return &http.Client{Transport: transport, Timeout: 15 * time.Second}, nil
+	return &http.Client{
+		Transport:     transport,
+		Timeout:       15 * time.Second,
+		CheckRedirect: checkRedirect,
+	}, nil
+}
+
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	const maxRedirects = 5
+	switch {
+	case len(via) > maxRedirects:
+		return errors.New("more than five redirects")
+	case req.URL.User != nil:
+		return errors.New("redirect contains credentials")
+	case req.URL.Scheme != "http" && req.URL.Scheme != "https":
+		return errors.New("redirect requires HTTP or HTTPS")
+	case via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https":
+		return errors.New("refusing HTTPS downgrade")
+	}
+	return nil
 }
 
 func addCAs(roots *x509.CertPool, dir string) error {
